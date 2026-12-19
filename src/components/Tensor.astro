@@ -1,0 +1,105 @@
+---
+// An exploded stack of three 8 × 8 tiles, in isometric projection.
+const grid = Array.from({ length: 8 }, (_, i) => i);
+const highlights = [
+  [0, 3],
+  [2, 1],
+  [4, 5],
+];
+---
+
+<svg class="tensor" viewBox="0 0 310 224" fill="none" aria-hidden="true">
+  <defs>
+    <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="6" cy="6" r=".9" fill="currentColor" opacity=".34"></circle>
+    </pattern>
+    <radialGradient id="fade">
+      <stop offset=".52" stop-color="white"></stop>
+      <stop offset="1" stop-color="white" stop-opacity="0"></stop>
+    </radialGradient>
+    <mask id="fading-dots"
+      ><rect width="310" height="224" fill="url(#fade)"></rect></mask
+    >
+    <linearGradient id="surface" x2="1" y2="1">
+      <stop stop-color="var(--plane)"></stop>
+      <stop offset="1" stop-color="var(--sky)"></stop>
+    </linearGradient>
+  </defs>
+  <rect width="310" height="224" fill="url(#dots)" mask="url(#fading-dots)"
+  ></rect>
+  <g stroke="currentColor" opacity=".55" stroke-dasharray="3 4">
+    <path d="M37 50l236 118M37 168L273 50M155 3v216M67 37v141M243 37v141"
+    ></path>
+  </g>
+  {
+    highlights.map(([x, y], i) => (
+      <g
+        transform={`translate(155 ${104 - i * 44})`}
+        stroke="currentColor"
+        stroke-linejoin="round"
+      >
+        <path d="M-88 44v9l88 44 88-44v-9L0 88z" fill="var(--edge)" />
+        <path d="M0 88v9l88-44v-9z" fill="currentColor" opacity=".85" />
+        <g transform="matrix(11 5.5 -11 5.5 0 0)" stroke-width=".08">
+          <rect width="8" height="8" fill="url(#surface)" />
+          <rect x={x} y={y} width="3" height="3" fill="var(--tile)" />
+          {grid.slice(1).map(n => (
+            <path d={`M${n} 0v8M0 ${n}h8`} opacity=".72" />
+          ))}
+          {i === 2 && (
+            <path
+              d="M4 5h3v3H4z M5 5v3m1 0V5M4 6h3m0 1H4"
+              stroke="var(--plane)"
+              opacity=".8"
+            />
+          )}
+        </g>
+        <path d="M0 0l88 44L0 88l-88-44z" stroke-width="1.25" />
+      </g>
+    ))
+  }
+  <g fill="currentColor">
+    {
+      [
+        [67, 60],
+        [243, 60],
+        [155, 104],
+        [67, 148],
+        [243, 148],
+        [155, 192],
+      ].map(([x, y]) => <circle cx={x} cy={y} r="2.3" />)
+    }
+  </g>
+  <path
+    d="M155 104v88M67 60v88M243 60v88"
+    stroke="currentColor"
+    stroke-dasharray="3 3"></path>
+</svg>
+<style>
+  .tensor {
+    color: #2365dc;
+    --sky: #b6d6ff;
+    --plane: #f4f9ff;
+    --edge: #8dbaff;
+    --tile: #307cff;
+    width: 40%;
+    margin-right: -4%;
+  }
+  :global([data-theme="dark"]) .tensor {
+    color: #78aeff;
+    --sky: #204787;
+    --plane: #182b56;
+    --edge: #185cb6;
+    --tile: #4490ff;
+  }
+  @media (max-width: 639px) {
+    .tensor {
+      position: absolute;
+      width: 42%;
+      max-width: 220px;
+      right: 0;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+  }
+</style>

@@ -1,0 +1,23 @@
+---
+// Rendered in <head> on every page, after the theme's own tags. Add
+// your own tags here: analytics, site verification, extra <meta> or
+// <link>, stylesheets. This file is yours: AstroPaper never changes it
+// after release.
+import "katex/dist/katex.min.css";
+
+type Props = {
+  title: string;
+  description: string;
+};
+---
+
+<style is:global>
+  .app-prose .katex-display {
+    color: var(--foreground);
+    /* Leave space for CJK glyphs and tall delimiters inside the scroll area. */
+    padding-block: 0.55em;
+    margin-block: 0.45em;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+</style>

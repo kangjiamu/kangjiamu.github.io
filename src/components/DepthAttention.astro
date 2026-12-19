@@ -1,0 +1,173 @@
+---
+const modes = ["标准残差", "Full", "Block"];
+const sources = [
+  { label: "Embedding", x: 0, y: 1 },
+  { label: "Attention 1", x: 1, y: 1 },
+  { label: "MLP 1", x: -1, y: 1 },
+  { label: "Attention 2", x: 0, y: 1 },
+];
+---
+
+<depth-attention
+  class="not-prose text-foreground my-7 block overflow-hidden rounded-xl border text-sm"
+  data-pagefind-ignore
+>
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b p-4">
+    <strong>第 4 个子层的输入</strong>
+    <div role="group" aria-label="残差连接方式" class="flex gap-1">
+      {
+        modes.map((mode, i) => (
+          <button
+            type="button"
+            aria-pressed={i === 1}
+            class="rounded-md px-3 py-1.5"
+          >
+            {mode}
+          </button>
+        ))
+      }
+    </div>
+  </div>
+  <div class="p-4 sm:p-5">
+    <div class="row text-muted-foreground text-xs">
+      <span>来源</span><span>向量</span><span>系数</span>
+    </div>
+    {
+      sources.map(({ label, x, y }) => (
+        <div class="row" data-x={x} data-y={y}>
+          <span>{label}</span>
+          <span>
+            ({x}, {y})
+          </span>
+          <span class="flex items-center gap-2">
+            <span class="track">
+              <span />
+            </span>
+            <span class="w-12 text-right" />
+          </span>
+        </div>
+      ))
+    }
+    <div class="mt-4 flex items-center gap-4 border-t pt-4">
+      <label class="shrink-0" for="depth-query">查询 a</label>
+      <input
+        id="depth-query"
+        class="accent-accent w-full min-w-0"
+        type="range"
+        min="-4"
+        max="4"
+        step="0.1"
+        value="2"
+      />
+      <span class="w-12 shrink-0 text-right" data-value>2.0</span>
+    </div>
+  </div>
+  <div
+    class="bg-muted/30 flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5"
+  >
+    <span>加权结果 h₄</span>
+    <output for="depth-query" class="text-accent font-semibold"></output>
+  </div>
+</depth-attention>
+<style>
+  button[aria-pressed="true"] {
+    color: var(--color-background);
+    background-color: var(--color-accent);
+  }
+  button[aria-pressed="false"]:hover {
+    background-color: var(--color-muted);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 7rem 5rem minmax(0, 1fr);
+    gap: 0.5rem;
+    align-items: center;
+    min-height: 2rem;
+  }
+  .row[hidden] {
+    display: none;
+  }
+  .track {
+    flex: 1;
+    height: 0.65rem;
+    border-radius: 0.2rem;
+    background: var(--color-muted);
+    overflow: hidden;
+  }
+  .track span {
+    display: block;
+    height: 100%;
+    background: var(--color-accent);
+  }
+  @media (max-width: 480px) {
+    .row {
+      font-size: 0.75rem;
+      grid-template-columns: 5.25rem 3.25rem minmax(0, 1fr);
+      gap: 0.25rem;
+    }
+  }
+</style>
+<script>
+  class DepthAttention extends HTMLElement {
+    connectedCallback() {
+      const modes = this.querySelectorAll("button");
+      const slider = this.querySelector("input")!;
+      const rows = [...this.querySelectorAll<HTMLElement>("[data-x]")];
+      const vectors = rows.map(row => ({
+        label: row.children[0].textContent!,
+        x: Number(row.dataset.x),
+        y: Number(row.dataset.y),
+      }));
+      let mode = 1;
+      const draw = () => {
+        const a = Number(slider.value);
+        const [embedding, attn, mlp, partial] = vectors;
+        const inputs =
+          mode === 2
+            ? [
+                embedding,
+                { label: "块 1", x: attn.x + mlp.x, y: attn.y + mlp.y },
+                { ...partial, label: "块 2 部分和" },
+              ]
+            : vectors;
+        const exp = inputs.map(({ x, y }) =>
+          Math.exp((a * x) / Math.sqrt((x * x + y * y) / 2))
+        );
+        const sum = exp.reduce((s, n) => s + n, 0);
+        let hx = 0,
+          hy = 0;
+        rows.forEach((row, i) => {
+          row.hidden = i >= inputs.length;
+          if (row.hidden) return;
+          const { x, y, label } = inputs[i];
+          const weight = mode === 0 ? 1 : exp[i] / sum;
+          hx += weight * x;
+          hy += weight * y;
+          row.children[0].textContent = label;
+          row.children[1].textContent = `(${x}, ${y})`;
+          row.querySelector<HTMLElement>(".track span")!.style.width =
+            `${100 * weight}%`;
+          row.children[2].lastElementChild!.textContent =
+            mode === 0 ? "1" : `${(100 * weight).toFixed(1)}%`;
+        });
+        modes.forEach((btn, i) =>
+          btn.setAttribute("aria-pressed", String(mode === i))
+        );
+        slider.disabled = mode === 0;
+        this.querySelector("[data-value]")!.textContent =
+          mode === 0 ? "—" : a.toFixed(1);
+        this.querySelector("output")!.value =
+          `(${hx.toFixed(3)}, ${hy.toFixed(3)})`;
+      };
+      modes.forEach((btn, i) => {
+        btn.onclick = () => {
+          mode = i;
+          draw();
+        };
+      });
+      slider.oninput = draw;
+      draw();
+    }
+  }
+  customElements.define("depth-attention", DepthAttention);
+</script>

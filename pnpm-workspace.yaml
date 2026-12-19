@@ -1,0 +1,11 @@
+# pnpm < 10.5 refuses a workspace file without `packages`
+packages: ["."]
+allowBuilds:
+  esbuild: true
+  sharp: true
+overrides:
+  # Keep Markdown, diagram markup and the imported stylesheet on the same KaTeX.
+  "katex@^0.16.0": "^0.19.1"
+  # Remove once SVGO, css-select and Tailwind Typography allow patched versions.
+  "css-what@7": "^8.1.0"
+  "postcss-selector-parser@6.0.10": "^6.1.6"

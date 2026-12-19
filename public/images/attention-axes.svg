@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="322" viewBox="0 0 720 322" font-family="system-ui,sans-serif" text-anchor="middle" fill="#192d4a">
+  <title>序列注意力沿位置读，残差注意力沿深度读</title>
+  <defs>
+    <g id="row">
+      <rect width="44" height="27" rx="4"/>
+      <rect x="53" width="44" height="27" rx="4"/>
+      <rect x="106" width="44" height="27" rx="4"/>
+      <rect x="159" width="44" height="27" rx="4"/>
+    </g>
+    <g id="grid" fill="#e1e9f4">
+      <use href="#row"/><use href="#row" y="37"/><use href="#row" y="74"/><use href="#row" y="111"/>
+      <g fill="#4a607d" font-size="16">
+        <text x="22" y="164">t₁</text><text x="75" y="164">t₂</text><text x="128" y="164">t₃</text><text x="181" y="164">t₄</text>
+      </g>
+    </g>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path fill="#1858c9" d="M0 0L6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="720" height="322" fill="#f8faff"/>
+  <path d="M360 28V294" stroke="#d4e0ef"/>
+  <g font-size="21" font-weight="650">
+    <text x="180" y="37">Self-Attention</text>
+    <text x="540" y="37">Full AttnRes</text>
+  </g>
+  <g transform="translate(101 98)">
+    <use href="#grid"/>
+    <use href="#row" fill="#93bdfd"/>
+    <path d="M20 13.5H181" stroke="#1858c9" stroke-width="3" marker-end="url(#arrow)"/>
+    <g font-size="16" fill="#4a607d">
+      <text x="-29" y="19">第 4 层</text><text x="-29" y="56">第 3 层</text>
+      <text x="-29" y="93">第 2 层</text><text x="-29" y="130">第 1 层</text>
+    </g>
+  </g>
+  <g transform="translate(461 98)">
+    <use href="#grid"/>
+    <g fill="#93bdfd">
+      <rect x="159" width="44" height="27" rx="4"/><rect x="159" y="37" width="44" height="27" rx="4"/>
+      <rect x="159" y="74" width="44" height="27" rx="4"/><rect x="159" y="111" width="44" height="27" rx="4"/>
+    </g>
+    <path d="M181 126V-13" stroke="#1858c9" stroke-width="3" marker-end="url(#arrow)"/>
+    <text x="181" y="-25" font-size="16" fill="#1858c9">h₄</text>
+    <g font-size="16" fill="#4a607d">
+      <text x="-24" y="19">v₃</text><text x="-24" y="56">v₂</text>
+      <text x="-24" y="93">v₁</text><text x="-24" y="130">v₀</text>
+    </g>
+  </g>
+  <g font-size="17" font-weight="500">
+    <text x="180" y="299">固定层，沿 token 位置聚合</text>
+    <text x="540" y="299">固定位置，沿网络深度聚合</text>
+  </g>
+</svg>

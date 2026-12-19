@@ -1,0 +1,50 @@
+---
+import type { CollectionEntry } from "astro:content";
+import { getPostUrl } from "@/utils/getPostPaths";
+import { toTransitionName } from "@/utils/toTransitionName";
+import { slugifyStr } from "@/utils/slugify";
+import Datetime from "./Datetime.astro";
+
+type Props = {
+  variant?: "h2" | "h3";
+} & CollectionEntry<"posts">;
+
+const { variant: Heading = "h2", id, data, filePath } = Astro.props;
+
+const { title, description, ...props } = data;
+---
+
+<li class="border-b border-dashed py-6 last:border-b-0">
+  <a
+    href={getPostUrl(id, filePath, Astro.currentLocale)}
+    class:list={[
+      "text-accent inline-block text-lg leading-snug font-semibold sm:text-xl",
+      "decoration-dashed underline-offset-4 hover:underline",
+      "focus-visible:no-underline focus-visible:underline-offset-0",
+    ]}
+  >
+    <Heading transition:name={toTransitionName(id)}>
+      {title}
+    </Heading>
+  </a>
+  <div
+    class="text-muted-foreground my-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]"
+  >
+    <Datetime {...props} />
+    {
+      data.tags.length > 0 && (
+        <span aria-hidden="true" class="opacity-60">
+          ·
+        </span>
+      )
+    }
+    {
+      data.tags.map(tag => (
+        <a class="hover:text-accent" href={`/tags/${slugifyStr(tag)}/`}>
+          #{tag}
+        </a>
+      ))
+    }
+  </div>
+  <p class="leading-relaxed opacity-85">{description}</p>
+</li>
