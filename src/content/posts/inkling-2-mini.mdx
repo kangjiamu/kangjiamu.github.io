@@ -1,0 +1,224 @@
+---
+title: 图解 Inkling 2 Mini 的跨轮消息与 KV Cache
+pubDatetime: 2026-12-20T03:20:00+08:00
+description: 跟着第 4 个 token 走完三轮 Loop Transformer，手算一次 Message Passing，点选查看每轮读写的缓存，再推导 128K 上下文的 KV 占用。
+tags: [模型架构, AI Infra, Loop Transformer, KV Cache]
+---
+
+import LoopCache from "../../components/LoopCache.astro";
+
+假设你在给 Inkling 2 Mini 写推理引擎。第 4 个 token 已经跑过一次第 11 层，马上要用同一组权重再跑一次。**第一次算出的 K 和 V 还在显存里，第二次能直接拿来用吗？能把它们覆盖掉吗？**
+
+两个操作都会算错。第一轮和第二轮的输入可以不同，所以要重算。等第 5 个 token 到来，它在第一轮还要读第 4 个 token 的第一轮 KV，所以得保留。
+
+那第二轮究竟从第一轮拿到了什么？我们沿着第 4 个 token 的 Key 分支走一遍，看看跨轮消息如何改变一个 Key，以及这个 Key 最后会被谁读走。
+
+## 1. 把 24 层展开成 48 步
+
+[Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini#3-model-properties) 是 Thinking Machines Lab 发布的多模态稀疏 MoE 模型。图像经过 23 层视觉编码器和投影层，和文本一起进入宽度为 2304 的解码器。MoE 每次从 128 个路由专家里选 8 个。下面只展开主解码器，物理层编号从 0 开始，轮次和 token 位置从 1 开始。
+
+[模型配置](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/config.json) 里有三个关键数字。`core_start=6`、`core_end=18` 划出了左闭右开的循环区间，`num_passes=3` 指定这段网络执行三次。把这个 Loop Transformer 沿轮次展开，就得到下图。
+
+![蓝线从 Prelude 分别连向三轮共享权重的 Core。橙线把每轮的两个块输出交给下一轮，第三轮结束后进入 Coda。](/images/inkling-2-mini/loop.svg)
+
+沿蓝线看，Prelude（层 0–5）只跑一次。每轮 Core（层 6–17）都恢复到 **同一份 Prelude 残差状态**，包括当前隐藏状态和已经完成的残差块。沿橙线看，第 2 轮要等第 1 轮的两个块算完，第 3 轮同理。只有第 3 轮的结果继续进入 Coda（层 18–23）。
+
+因此，一个 token 在输出下一个位置的 logits 之前，经过了 $6+3\times12+6=48$ 次 Transformer 层计算。三次 Core 共用 12 层权重。按模型卡的口径，总参数为 26.4B，激活参数为 3.4B，计入额外两轮重复计算后，每个 token 的等效激活参数约为 5.4B。用这个数字可以理解计算量，实际延迟还取决于路由、访存和串行依赖。
+
+### 每轮复用什么，又改变什么？
+
+把 Prelude 留给位置 $t$ 的状态记为 $P_t$，把第 $r$ 轮的两个 Core 块输出记为 $B_t^{(r)}$。再用 $C_{<t}^{(r)}$ 表示这一轮为更早位置保留的 KV 和短卷积状态。省略缓存写回，[Core 的前向过程](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L1445-L1524) 可以简写为
+
+$$
+\begin{aligned}
+B_t^{(0)} &= \varnothing \\
+(H_t^{(r)}, B_t^{(r)}) &=
+\mathrm{Core}_{\theta}\big(P_t, B_t^{(r-1)}, C_{<t}^{(r)}\big).
+\end{aligned}
+$$
+
+$H_t^{(r)}$ 是这一轮结束时的残差状态。三轮共享 $\theta$ 和 $P_t$，后两个输入却带着不同的轮次下标。第 1 轮跳过消息分支。第 2 轮读取 $B_t^{(1)}$。第 3 轮只直接读取 $B_t^{(2)}$。第一轮的信息可以经第二轮间接传到第三轮。
+
+这也解释了为什么每次从同一个起点出发，结果仍会变化。即使拿序列的第一个 token 做实验，三轮都没有历史 KV，第二轮依然比第一轮多了消息输入。
+
+## 2. Message Passing 如何从两个块读出四条消息
+
+在[上一篇关于 Attention Residuals 的文章](/posts/attention-residuals/)里，我们把残差块当作可以按需读取的向量。Inkling 2 Mini 把这个操作用在两个地方。轮内可以读取本轮不同深度的残差，跨轮可以读取上一轮已经完成的 Core 块。
+
+这里每 6 个完整的 Transformer 层构成一个块。固定 $t=4$，第 1 轮的层 6–11 和层 12–17 各留下一个 2304 维向量，分别记为 $b_1,b_2$。于是第 2 轮走到层 11 时，**连上一轮层 17 才完成的块也能读到**。两个块都来自位置 4，因果约束仍然成立。
+
+### 先选块，算出消息
+
+以层 $\ell=11$ 的 Key 分支为例。把它学到的查询向量记为 $w_{\ell,K}$。这个向量是模型参数，所有位置共用。真正随 token 改变的是上一轮的块内容。
+
+令 $d=2304$。[消息读取模块](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L151-L179) 先对每个块做不带可学习增益的 RMS 归一化，再计算两个相似度分数。
+
+$$
+\begin{aligned}
+N(b)&=\frac{b}{\sqrt{\frac{1}{d}\sum_{i=1}^{d} b_i^2+\varepsilon}}, \\
+z_j&=N(b_j),\qquad j\in\{1,2\},\\
+s_j&=\frac{w_{\ell,K}^{\top}z_j}{\sqrt d}
+=\frac{w_{\ell,K}^{\top}z_j}{48}.
+\end{aligned}
+$$
+
+$\varepsilon$ 是避免分母为零的小常数。这里的点积跨越整个隐藏维度，所以缩放因子用 $\sqrt{2304}=48$。接下来只在**两个块**之间做 Softmax，归一化后的 $z_j$ 也直接充当被加权的值。
+
+$$
+\begin{aligned}
+\alpha_1 &= \frac{e^{s_1}}{e^{s_1}+e^{s_2}}
+          = \frac{1}{1+e^{-(s_1-s_2)}},\\
+\alpha_2 &= 1-\alpha_1,\\
+m_K &= \alpha_1z_1+\alpha_2z_2.
+\end{aligned}
+$$
+
+只要知道分差，就知道两个块各占多少。取一组演示数值 $s_1=\ln 3$、$s_2=0$，指数化后是 $3:1$，于是 $m_K=0.75z_1+0.25z_2$。如果两个块在某个通道上的值分别为 $2$ 和 $-2$，消息在该通道上的值就是 $1$。
+
+![上一轮两个归一化块以 75% 和 25% 合成消息。消息和本轮 Key 输入一起生成两组门，再逐通道融合，送入归一化和 Key 投影。](/images/inkling-2-mini/message.svg)
+
+### 再选通道，决定消息怎样改变输入
+
+上面的 $0.75$ 和 $0.25$ 对全部 2304 个通道都一样。假如只想改动其中一部分，就需要第二步的[消息门控](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L85-L102)。
+
+省略分支下标，令 $x$ 为本轮通过轮内残差读取拿到的 Key 输入，$m=m_K$。控制器把二者分别归一化后拼成 4608 维向量，再压到 64 维，用两个独立的投影生成门值。
+
+$$
+\begin{aligned}
+u &= D\,[N(x);N(m)] \in \mathbb R^{64},\\
+f &= \tanh(W_f u),\\
+g &= \tanh(W_g u),\\
+\widetilde x &= (1-f)\odot x+g\odot m.
+\end{aligned}
+$$
+
+$D$ 的形状为 $64\times4608$，$W_f,W_g$ 都是 $2304\times64$。$\odot$ 表示逐元素相乘。注意最后一行用回了原始的 $x,m$，归一化的副本只供控制器判断门值。
+
+沿用刚才那个通道的 $m_i=1$。假设 $x_i=2$，两个门分别给出 $f_i=0.25$、$g_i=-0.5$，就得到
+
+$$
+\widetilde x_i=0.75\times 2-0.5\times 1=1.
+$$
+
+这次消息抵消了部分本轮信号。两个门都经过 $\tanh$，可以取负值。当 $f_i<0$ 时，本轮信号甚至会被放大。Softmax 约束的是选块权重，融合时两个系数无须相加等于 1。
+
+### 为什么一层需要四条消息？
+
+Query、Key、Value 和 MoE 的输入各有一条消息路径。如果把四个查询按行叠成 $W_\ell\in\mathbb R^{4\times2304}$，把两个归一化块按行叠成 $Z\in\mathbb R^{2\times2304}$，刚才的选块过程可以一次完成。
+
+$$
+\underbrace{M_\ell}_{4\times2304}
+=
+\underbrace{\mathrm{softmax}_{\mathrm{row}}
+\left(\frac{W_\ell Z^\top}{48}\right)}_{4\times2}
+\underbrace{Z}_{2\times2304}.
+$$
+
+每行独立选块。例如，Key 可以偏向第一块，Value 可以偏向第二块。12 个 Core 层各有一套查询，所以每个 token 在第 2、3 轮一共读出 $2\times12\times4=96$ 条消息。
+
+这里有个实现上的机会。四条消息只依赖上一轮的块和参数，可以一起算好。但各分支的门还要等本轮输入 $x$ 到达。[MoE 分支](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L1193-L1227) 必须等本层自注意力更新完残差，才能把自己的那条消息融合进去。
+
+## 3. KV Cache 为什么要分三份
+
+现在回到层 11。刚算出来的 $m_K$ 有 2304 个通道，缓存里的一个 Key 却只有 $8\times128=1024$ 个元素。两者之间还隔着门控、输入归一化、投影和短卷积等操作。
+
+把门控之后的 Key 生成过程合记为 $\Phi_\ell^K$，用 $S_{<t}^{(\ell,r)}$ 表示这条路径的历史卷积状态。第 $r$ 轮实际写入的是
+
+$$
+K_t^{(\ell,r)}=
+\Phi_\ell^K\big(\widetilde x_{K,t}^{(\ell,r)}, S_{<t}^{(\ell,r)}\big).
+$$
+
+共享的是 $\Phi_\ell^K$ 里的参数。消息可以改变 $\widetilde x$，前面几个位置也会留下各轮自己的卷积状态。于是即使物理层和位置都相同，$K_4^{(11,1)}$ 和 $K_4^{(11,2)}$ 也不保证相等。Value 同理。
+
+### 固定层 11，看两条读写路径
+
+下图的每个格子代表一个位置在某一轮经过层 11。蓝色标出同一轮能读到的历史 KV，橙色标出提供消息的上一轮位置。橙色格子代表那一轮**两个 Core 块**的输出。可以点选任意格子，试试第 1 轮，或者第 1 个位置。
+
+<LoopCache />
+
+默认选中的第 2 轮、位置 4，实际执行的顺序是
+
+1. 从位置 4 的第 1 轮取出两块，为本层四个分支算消息。
+2. 融合 Q、K、V 输入，生成本轮的 $Q_4,K_4,V_4$，把 $K_4,V_4$ 写进第 2 轮的缓存。
+3. 用 $Q_4$ 读取第 2 轮位置 1–4 的 K/V，更新残差后再处理 MoE 消息。
+
+把第 3 步展开。固定层 11 的一个注意力头，省略层号，用上标 $(2)$ 标记第二轮。记 $p_{4i}$ 为相对位置偏置，$a_4$ 为这个头的 attention sink 分数。按 [Transformers 的注意力实现](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L127-L148)，输出门控前的读出向量为
+
+$$
+\begin{aligned}
+e_i &= \frac{(Q_4^{(2)})^\top K_i^{(2)}}{\sqrt{128}}+p_{4i},\\
+\beta_i &= \frac{\exp(e_i)}{\exp(a_4)+\sum_{j=1}^4\exp(e_j)},\\
+o_4^{(2)} &= \sum_{i=1}^{4}\beta_i V_i^{(2)}.
+\end{aligned}
+$$
+
+这里的点积在单头的 128 维上计算。sink 相当于额外放入一个值为零的候选项，它能分走一部分概率，所以四个 $\beta_i$ 之和可以小于 1。对比前面的 $m_K$，那里求和的下标遍历上一轮的两个块，这里遍历本轮的四个位置。
+
+这两条路径的生命周期也不同。位置 4 的第一轮块输出在第二轮最后一次取消息后就可以释放。但它的第一轮 KV 还得等位置 5、6、7……来读。位置 5 的第一轮即使没有跨轮消息，也有完整的第一轮历史可用。
+
+### 缓存下标怎么写
+
+[Transformers 的实现](https://github.com/huggingface/transformers/blob/96b513c3e7079de111768b5b3bfec7c424114d5d/src/transformers/models/inkling2_loop/modeling_inkling2_loop.py#L1445-L1509) 先给 24 个物理层各分配一个逻辑槽，保留 Prelude 和 Coda 原有的层号。然后给 Core 额外追加两组，每组 12 个槽。对于 $6\leq\ell<18$，有
+
+$$
+\mathrm{slot}(\ell,r)=
+\begin{cases}
+\ell, & r=1,\\
+\ell+18, & r=2,\\
+\ell+30, & r=3.
+\end{cases}
+$$
+
+第二轮从槽 24 开始，偏移量是 $24-6=18$。第三轮再往后移 12 个槽。层 11 三次访问的槽号依次是 $11$、$11+18=29$、$11+30=41$。如果每次都按物理层号写到槽 11，等位置 5 的第 1 轮来读时，位置 4 留下的已经是第 3 轮的 KV。
+
+[vLLM 的注意力实现](https://github.com/vllm-project/vllm/blob/f943c94721223f4f11613370a8c01f832943f471/vllm/models/inkling2/nvidia/attention.py#L330-L335) 用 `pass_idx` 选择缓存。具体编号可以不同，关键是保留「物理层、轮次、位置」这三个坐标。核宽为 4 的因果短卷积也要区分轮次。这里数的是 48 组逻辑状态，底层可以用分页内存来管理。
+
+有些代码里还会看到 `loop_share_cache`。根据 [vLLM 的说明](https://vllm.ai/blog/2026-11-20-inkling2-mini)，这个实验选项面向[可变轮数的研究模型](https://huggingface.co/thinkingmachines/TML-d24-varloop-research)。共享写入会改变后续位置能看到的历史，分块预填充和前缀缓存命中都可能影响结果。本文讨论的标准版 Inkling 2 Mini 固定执行三轮，不能把这个开关当作等价的省显存优化。
+
+## 4. 128K 上下文到底要存多少 KV？
+
+如果直接按 48 层乘上下文长度，会高估很多。再看一眼[配置里的 `local_layer_ids`](https://huggingface.co/thinkingmachines/Inkling-2-Mini/blob/main/config.json)，每组 6 层中，前 5 层使用 1024 个位置的滑动窗口，只有最后 1 层保留完整历史。
+
+| 区域 | 全局层编号 | 执行轮数 | 展开后全局层数 | 展开后滑窗层数 |
+| --- | --- | ---: | ---: | ---: |
+| Prelude | 5 | 1 | 1 | 5 |
+| Core | 11、17 | 3 | 6 | 30 |
+| Coda | 23 | 1 | 1 | 5 |
+| 合计 | | | **8** | **40** |
+
+对长度为 $T$ 的前缀，全局层要保存 $T$ 个位置，滑窗层在理想回收下只需保留最近 $\min(T,1024)$ 个位置。层 11 是全局层，所以前面例子里的位置 4 一直可见。换成层 10，在位置 1028 时，窗口范围是 5–1028，位置 4 恰好被移出。
+
+两类注意力都用 GQA。24 个 Query 头每 3 个共用一组 K/V，实际保存 8 个 KV 头，每头 128 维。按 BF16、每个元素 2 字节估算，单个位置在一层里占用
+
+$$
+2\times8\times128\times2\ \text{B}=4\ \text{KiB}.
+$$
+
+最左边的 2 代表 K 和 V 两个张量，最右边的 2 代表 BF16 的字节数。把两类层分开相加，单条序列的有效 KV 数据量为
+
+$$
+M(T)=4\ \text{KiB}\,\big[8T+40\min(T,1024)\big].
+$$
+
+| 上下文长度 | 8 个全局层 | 40 个滑窗层 | 合计 |
+| ---: | ---: | ---: | ---: |
+| 1,024 | 32 MiB | 160 MiB | 192 MiB |
+| 8,192 | 256 MiB | 160 MiB | 416 MiB |
+| 32,768 | 1,024 MiB | 160 MiB | 1,184 MiB |
+| 131,072 | 4,096 MiB | 160 MiB | **4,256 MiB** |
+| 1,048,576 | 32,768 MiB | 160 MiB | 32,928 MiB |
+
+128K 时，8 个全局层就占了 4 GiB，其中 6 个来自循环区。加上滑窗部分共约 **4.16 GiB**。这是按 BF16 计算的逻辑 KV 容量，未计入模型权重、卷积状态、临时消息、投机解码模型和显存分配开销。权重的量化位宽也不能直接套到 KV 上。
+
+### 每步都写 192 KiB，为什么只多占 32 KiB？
+
+一次单 token 解码经过 48 层，每层都产生新的 K/V，合计 $48\times4=192$ KiB。窗口填满后，40 个滑窗层每写入一个新位置，就有一个旧位置可以淘汰。于是当 $T\ge1024$ 时，
+
+$$
+M(T+1)-M(T)=32\ \text{KiB}.
+$$
+
+这两个数字回答不同的工程问题。估算能同时容纳多少条长请求，要看存活的 KV。分析解码带宽，还要算读取历史 KV 的代价。以 128K 为例，仅全局层一次遍历的历史 KV 就约有 4 GiB，实际 HBM 流量还受分块、缓存命中和内核实现影响。
+
+回到开头，如果我在调试这个模型，会先打印位置 4 在层 11 的三次写入，再看位置 5 第一轮的读取。**位置 4 的第二轮沿着轮次找第一轮的两个块，位置 5 的第一轮沿着序列找槽 11 里的 KV。** 只要把这两个读取对象分清楚，就知道哪些状态可以在当前 token 算完后释放，哪些必须继续留在显存里。

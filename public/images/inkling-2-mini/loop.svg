@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="736" height="412" viewBox="0 0 736 412" font-family="system-ui,sans-serif" text-anchor="middle" fill="#192d4a">
+  <title>同一份 Prelude 状态，三次 Core 计算，最后一轮接 Coda</title>
+  <defs>
+    <marker id="blue" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#2060c7" d="M0 0L6 3 0 6Z"/></marker>
+    <marker id="orange" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#bb510c" d="M0 0L6 3 0 6Z"/></marker>
+    <g id="core">
+      <rect x="208" width="366" height="72" rx="9" stroke="#90b5ee" fill="#eaf2ff"/>
+      <rect x="296" y="12" width="119" height="48" rx="5" fill="#fff" stroke="#b3ccef"/>
+      <rect x="441" y="12" width="119" height="48" rx="5" fill="#fff" stroke="#b3ccef"/>
+      <path d="M416 36h23" stroke="#2060c7" stroke-width="1.8" marker-end="url(#blue)"/>
+      <g font-size="17" font-weight="550">
+        <text x="355" y="42">L6 – 11</text>
+        <text x="500" y="42">L12 – 17</text>
+      </g>
+    </g>
+    <g id="msg">
+      <path d="M356 0v15h144V0M428 15v31" fill="none" stroke="#bb510c" stroke-width="2" marker-end="url(#orange)"/>
+      <text x="306" y="35" font-size="16" fill="#a54308">读两块，生成消息</text>
+    </g>
+  </defs>
+  <rect width="736" height="412" fill="#f8faff"/>
+  <g font-size="16" fill="#526786">
+    <text x="247" y="36">共享权重</text><text x="355" y="36">块 1</text><text x="500" y="36">块 2</text>
+  </g>
+  <use href="#core" y="51"/><use href="#core" y="172"/><use href="#core" y="293"/>
+  <g font-weight="650" font-size="18" fill="#1e55aa">
+    <text x="251" y="94">第 1 轮</text><text x="251" y="215">第 2 轮</text><text x="251" y="336">第 3 轮</text>
+  </g>
+  <use href="#msg" y="123"/><use href="#msg" y="244"/>
+  <g stroke="#2060c7" stroke-width="2.2" fill="none" marker-end="url(#blue)">
+    <path d="M159 208h47"/><path d="M182 208V87h24"/><path d="M182 208v121h24"/>
+    <path d="M575 329h30"/>
+  </g>
+  <circle cx="182" cy="208" r="4" fill="#2060c7"/>
+  <rect x="18" y="169" width="141" height="78" rx="9" fill="#1e57b0"/>
+  <rect x="607" y="290" width="112" height="78" rx="9" fill="#1e57b0"/>
+  <g fill="#fff" font-size="19" font-weight="600">
+    <text x="89" y="201">Prelude</text><text x="663" y="322">Coda</text>
+    <text x="89" y="227" font-size="16">L0 – 5</text><text x="663" y="348" font-size="16">L18 – 23</text>
+  </g>
+  <g font-size="16" fill="#526786">
+    <text x="89" y="272">同一份起点</text>
+    <text x="663" y="391">接最后一轮</text>
+  </g>
+</svg>

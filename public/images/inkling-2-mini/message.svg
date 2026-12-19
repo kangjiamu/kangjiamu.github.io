@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="736" height="398" viewBox="0 0 736 398" font-family="system-ui,sans-serif" text-anchor="middle" fill="#192d4a">
+  <title>第 2 轮的 Key 分支从上一轮两块读取消息，再逐通道融合</title>
+  <defs>
+    <marker id="tip" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path fill="#637999" d="M0 0L6 3 0 6Z"/></marker>
+  </defs>
+  <rect width="736" height="398" fill="#f8faff"/>
+  <g font-size="17" font-weight="600">
+    <text x="158" y="35" fill="#a54308">第 1 轮 · 同一 token</text>
+    <text x="511" y="35" fill="#1e55aa">第 2 轮 · 第 11 层 · K 分支</text>
+  </g>
+  <g fill="none" stroke="#637999" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)">
+    <path d="M92 106v27l42 35"/>
+    <path d="M224 106v27l-42 35"/>
+    <path d="M267 194H344"/>
+    <path d="M511 107v61"/>
+    <path d="M158 219v86h186"/>
+    <path d="M512 219v49"/>
+    <path d="M560 80h128v225h-31"/>
+    <path d="M502 330v27"/>
+  </g>
+  <g stroke="#edb18d" fill="#fff0df">
+    <rect x="34" y="56" width="116" height="50" rx="7"/><rect x="166" y="56" width="116" height="50" rx="7"/>
+    <rect x="49" y="169" width="218" height="50" rx="7"/>
+  </g>
+  <g fill="#934309" font-size="18" font-weight="550">
+    <text x="92" y="87">块 1 · z₁</text><text x="224" y="87">块 2 · z₂</text>
+    <text x="62" y="148">75%</text><text x="255" y="148">25%</text>
+    <text x="158" y="200">m = 0.75 z₁ + 0.25 z₂</text>
+    <text x="115" y="251" font-size="15">消息 m</text>
+  </g>
+  <g stroke="#90b5ee" fill="#eaf2ff">
+    <rect x="431" y="56" width="160" height="50" rx="7"/>
+    <rect x="346" y="169" width="309" height="50" rx="7"/>
+    <rect x="346" y="270" width="309" height="60" rx="7" fill="#1e57b0"/>
+  </g>
+  <g font-size="18" font-weight="550">
+    <text x="511" y="87">本轮输入 x</text>
+    <text x="501" y="200">控制器 · 4608 → 64 → 两组门</text>
+    <text x="558" y="251" fill="#1e55aa">f 和 g</text>
+    <text x="501" y="307" fill="#fff" font-size="21">（1 − f ）⊙ x + g ⊙ m</text>
+    <text x="501" y="381">归一化 → K 投影与短卷积</text>
+  </g>
+</svg>
